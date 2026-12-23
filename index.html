@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<title>Do‘konim</title>
+<style>
+:root{color-scheme:light;--bg:#eef3ee;--card:#fff;--ink:#17261d;--mut:#5d6e63;--green:#14704a;--red:#b83227;--wood:#a9713f;--warn:#fff1c2}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101813;--card:#1b261f;--ink:#e8f0ea;--mut:#9db0a3;--green:#2f9e6d;--red:#e0665a;--wood:#8a5a30;--warn:#4a3d12}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif;padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+header{background:repeating-linear-gradient(90deg,#14704a 0 32px,#f4f7f4 32px 64px);height:26px}
+main{max-width:640px;margin:auto;padding:12px}h1{margin:6px 0;font-size:26px}h2{font-size:19px;margin:18px 0 8px}
+input,select,button{font:inherit;padding:11px;border-radius:8px;border:1px solid var(--mut);background:var(--card);color:var(--ink);width:100%}
+button{background:var(--green);color:#fff;border:0;font-weight:600}button.alt{background:var(--card);color:var(--ink);border:1px solid var(--mut)}
+label{display:block;margin:8px 0;font-size:15px}
+.note{background:var(--warn);padding:10px;border-radius:8px;margin:6px 0}
+.shelf{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;align-items:end;border-bottom:10px solid var(--wood);padding:0 4px;margin-bottom:14px}
+.box{background:var(--card);border-radius:8px 8px 0 0;border-top:6px solid var(--green);padding:8px;text-align:center;font-size:14px;overflow-wrap:anywhere;min-height:88px}
+.box b{display:block;font-size:22px}.box.low{border-color:var(--red)}
+.msg{background:var(--card);padding:10px;border-radius:10px;margin:8px 0;white-space:pre-wrap}.me{background:var(--green);color:#fff;margin-left:15%}
+.row{display:flex;gap:8px;margin:8px 0}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--mut);padding-bottom:env(safe-area-inset-bottom)}
+nav button{background:none;color:var(--mut);border-radius:0;padding:16px 2px;font-size:15px}nav button.on{color:var(--green);border-top:4px solid var(--green)}
+section{display:none}section.on{display:block}
+</style></head><body>
+<header></header><main>
+<section id="polka" class="on"><h1>Do‘konim</h1><div id="notes"></div>
+<input id="find" placeholder="Tovar qidirish"><div id="shelves"></div></section>
+
+<section id="chat"><h2>Yordamchi</h2>
+<div id="log"><div class="msg">Oddiy yozing: “20 ta cola 1.5 oldim, donasi 9000, sotamiz 12000”, “2 ta non sotildi” yoki “qaysi suvni olay?”</div></div>
+<div id="confirm"></div>
+<input id="ask" placeholder="Yozing..."><div class="row"><button id="send">Yuborish</button></div></section>
+
+<section id="add"><h2>Tovar keldi</h2>
+<label>Nomi<input id="an" list="names"></label><datalist id="names"></datalist>
+<label>Soni<input id="aq" type="number" inputmode="decimal"></label>
+<label>Olingan narx (bitta)<input id="ac" type="number" inputmode="numeric"></label>
+<label>Sotish narxi (bitta)<input id="ap" type="number" inputmode="numeric"></label>
+<label>Yaroqlilik muddati (bo‘lsa)<input id="ae" type="date"></label>
+<button id="addb">Stillajga qo‘yish</button></section>
+
+<section id="day"><h2>Kunni yopish</h2><div id="dform"></div><div id="res" class="note"></div><button id="close">Kunni saqlash</button></section>
+
+<section id="set"><h2>Sozlamalar</h2>
+<label>Gemini API kaliti<input id="key" type="password"></label>
+<label>Model<input id="model"></label><button id="sk">Saqlash</button>
+<h2>Zaxira</h2><p>Har hafta zaxira oling. Brauzer tozalansa, ma’lumot o‘chadi.</p>
+<div class="row"><button id="xls">Excelga</button><button id="bk" class="alt">Zaxira olish</button></div>
+<label>Zaxiradan tiklash<input id="rs" type="file" accept=".json"></label></section>
+</main>
+<nav><button data-s="polka" class="on">Stillaj</button><button data-s="chat">Yordamchi</button><button data-s="add">Kirim</button><button data-s="day">Kun yopish</button><button data-s="set">Sozlama</button></nav>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const num=v=>Number(v)||0, som=v=>Math.round(v).toLocaleString('ru-RU')+' so‘m';
+const today=(d=new Date())=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+let db={items:[],ops:[],days:[]};
+try{db=JSON.parse(localStorage.dokon)||db}catch(e){}
+const tg=window.Telegram?.WebApp, cloud=tg?.initData&&tg.isVersionAtLeast('6.9')?tg.CloudStorage:null;
+function save(){db.ts=Date.now();try{localStorage.dokon=JSON.stringify(db)}catch(e){alert('Saqlanmadi! Zaxira oling.')}draw();push()}
+function push(){
+  if(!cloud)return;
+  const s=JSON.stringify(db), parts=s.match(/[\s\S]{1,4000}/g), slot=db.ts%2?'a':'b';
+  let left=parts.length, ok=true;
+  const fail=()=>alert('Telegram bulutiga saqlanmadi. Zaxira oling.');
+  parts.forEach((p,i)=>cloud.setItem(slot+i,p,e=>{if(e)ok=false;if(--left===0){if(ok)cloud.setItem('meta',JSON.stringify({slot,n:parts.length,ts:db.ts}),x=>x&&fail());else fail()}}));
+}
+function pull(){
+  if(!cloud)return;
+  cloud.getItem('meta',(e,m)=>{
+    if(e||!m)return;m=JSON.parse(m);if(m.ts<=(db.ts||0))return;
+    const keys=Array.from({length:m.n},(_,i)=>m.slot+i);
+    cloud.getItems(keys,(er,v)=>{if(er)return;try{db=JSON.parse(keys.map(k=>v[k]).join(''));localStorage.dokon=JSON.stringify(db);draw()}catch(x){}});
+  });
+}
+
+const find=n=>db.items.find(i=>i.n.toLowerCase()===String(n).trim().toLowerCase());
+function apply(a){
+  const q=num(a.qty), today_=today();
+  let it=a.name?find(a.name):null;
+  if(a.type==='kirim'&&a.name){
+    if(!it){it={n:String(a.name).trim(),q:0,c:0,p:0,e:''};db.items.push(it)}
+    it.q+=q;it.c=num(a.cost)||it.c;it.p=num(a.price)||it.p;it.d=today_;
+    if(a.expiry)it.e=(it.e&&it.q>q&&it.e<a.expiry)?it.e:a.expiry;
+  }
+  let sum=num(a.sum);
+  if(a.type==='sotuv'&&it){it.q=Math.max(0,it.q-q);sum=sum||q*it.p}
+  db.ops.push({d:today_,t:a.type,n:a.name||'',q,sum,pay:a.pay||'naqd',cat:a.category||''});
+}
+
+const F=[['open','Ertalab kassadagi pul'],['naqd','Naqd savdo'],['karta','Kartaga tushgan savdo'],['qarz','Bugun berilgan qarz'],['qaytdi','Qaytgan qarz (naqd)'],['tovar','Kassadan tovarga'],['tok','Tok'],['qoriq','Qo‘riqchi'],['komm','Boshqa kommunal'],['oylik','Oylik'],['shaxsiy','Shaxsiy ehtiyojga olindi'],['boshqa','Boshqa chiqim'],['sanoq','Kechki sanalgan naqd pul']];
+function prefill(){
+  const o=db.ops.filter(x=>x.d===today()), s=f=>o.filter(f).reduce((a,x)=>a+x.sum,0);
+  const old=db.days.find(x=>x.d===today()), last=db.days.filter(x=>x.d<today()).pop();
+  const v={open:last?last.sanoq:'',naqd:s(x=>x.t==='sotuv'&&x.pay==='naqd'),karta:s(x=>x.t==='sotuv'&&x.pay==='karta'),qarz:s(x=>x.t==='qarz'||(x.t==='sotuv'&&x.pay==='qarz'))};
+  ['tovar','tok','qoriq','komm','oylik','shaxsiy','boshqa'].forEach(k=>v[k]=s(x=>x.t==='chiqim'&&x.cat===k));
+  F.forEach(([k])=>$('f_'+k).value=old?old[k]:(v[k]||''));calc();
+}
+function calc(){
+  const g=k=>num($('f_'+k).value);
+  const out=['tovar','tok','qoriq','komm','oylik','shaxsiy','boshqa'].reduce((a,k)=>a+g(k),0);
+  const should=g('open')+g('naqd')+g('qaytdi')-out, diff=g('sanoq')-should;
+  $('res').innerHTML=`Jami savdo: <b>${som(g('naqd')+g('karta')+g('qarz'))}</b><br>Jami chiqim: ${som(out)}<br>Kassada bo‘lishi kerak: ${som(should)}<br>`+($('f_sanoq').value===''?'Pulni sanab yozing.':diff===0?'Kassa to‘g‘ri.':`<b>${diff<0?'Yetishmayapti':'Ortiqcha'}: ${som(Math.abs(diff))}</b>`);
+}
+
+function notes(){
+  const n=[], now=new Date(), t=today(), soon=today(new Date(Date.now()+14*864e5));
+  db.items.filter(i=>i.q>0&&i.e&&i.e<=soon).forEach(i=>n.push(i.e<t?`${i.n}: muddati o‘tgan, sotuvdan oling.`:`${i.n}: muddati ${i.e} da tugaydi.`));
+  const low=db.items.filter(i=>i.q<=3).map(i=>i.n);
+  if(low.length)n.push('Kam qoldi: '+low.join(', '));
+  if(now.getMonth()===11&&now.getDate()>=15)n.push('Yangi yil yaqin: ichimlik va shirinlikni oz-ozdan oling.');
+  if((now.getMonth()===11&&now.getDate()>=22)||(now.getMonth()===0&&now.getDate()<11))n.push('Qishki ta’til davrida maktab o‘quvchilari tovarini ko‘p olmang.');
+  const y=today(new Date(Date.now()-864e5));
+  if(db.ops.some(x=>x.d===y)&&!db.days.some(x=>x.d===y))n.push('Kechagi kun yopilmagan.');
+  return n;
+}
+function draw(){
+  $('notes').innerHTML=notes().map(x=>`<div class="note">${esc(x)}</div>`).join('');
+  const l=db.items.filter(i=>i.n.toLowerCase().includes($('find').value.toLowerCase()));
+  let h='';
+  for(let k=0;k<l.length;k+=3)h+='<div class="shelf">'+l.slice(k,k+3).map(i=>`<div class="box ${i.q<=3?'low':''}">${esc(i.n)}<b>${+i.q.toFixed(2)}</b>${i.p?som(i.p):''}</div>`).join('')+'</div>';
+  $('shelves').innerHTML=h||'<p>Stillaj bo‘sh. “Kirim” bo‘limida yoki yordamchiga yozib tovar qo‘shing.</p>';
+  $('names').innerHTML=db.items.map(i=>`<option value="${esc(i.n)}">`).join('');
+}
+
+function say(t,me){const d=document.createElement('div');d.className='msg'+(me?' me':'');d.textContent=t;$('log').append(d);d.scrollIntoView();return d}
+const hist=[];
+async function ask(){
+  const q=$('ask').value.trim();if(!q)return;
+  if(!localStorage.gkey)return say('Avval Sozlamada Gemini kalitini kiriting.');
+  say(q,true);$('ask').value='';$('send').disabled=true;const w=say('O‘ylayapman...');
+  const sys=`Sen maktab yonidagi kichik oziq-ovqat do‘koni yordamchisisan. Bugun ${today()}. Foydalanuvchilar oddiy odamlar: juda sodda o‘zbekcha, qisqa javob ber. Deyarli savol berma: noaniq joyni o‘zing taxmin qil va "Taxmin qildim: ..." deb ayt. Faqat pul summasi yoki son umuman noma’lum bo‘lsa, bitta savol ber va action yozma. Ma’lumotda yo‘q raqamni o‘ylab topma.
+Faqat JSON qaytar: {"reply":"...","actions":[{"type":"kirim|sotuv|chiqim|qarz","name":"","qty":0,"cost":0,"price":0,"sum":0,"expiry":"YYYY-MM-DD yoki bo‘sh","pay":"naqd|karta|qarz","category":"tovar|tok|qoriq|komm|oylik|shaxsiy|boshqa"}]}
+cost va price bitta dona uchun, sum jami. Savol yoki maslahat bo‘lsa actions bo‘sh. Ombordagi tovar nomini aynan ishlat.
+Ombor: ${JSON.stringify(db.items)}
+Oxirgi kunlar: ${JSON.stringify(db.days.slice(-14))}
+Oxirgi amallar: ${JSON.stringify(db.ops.slice(-60))}`;
+  hist.push({role:'user',parts:[{text:q}]});
+  try{
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${localStorage.gmodel||'gemini-3.5-flash-lite'}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':localStorage.gkey},body:JSON.stringify({systemInstruction:{parts:[{text:sys}]},contents:hist.slice(-9),generationConfig:{responseMimeType:'application/json'}})});
+    const j=await r.json();if(!r.ok)throw Error(j.error?.message||r.status);
+    const text=j.candidates[0].content.parts.map(p=>p.text||'').join('');
+    const a=JSON.parse(text);hist.push({role:'model',parts:[{text}]});
+    w.textContent=a.reply||'Tekshirib, saqlang.';
+    if(a.actions?.length)confirmBox(a.actions);
+  }catch(e){hist.pop();w.textContent='Javob kelmadi. Internet, kalit yoki modelni tekshiring. '+e.message}
+  $('send').disabled=false;
+}
+function confirmBox(list){
+  $('confirm').innerHTML='<div class="note"><b>Shunday yozaymi?</b><br>'+list.map(a=>esc(`${a.type}: ${a.name||a.category||''} ${a.qty?a.qty+' ta':''} ${a.sum?som(a.sum):''} ${a.cost?'olindi '+som(a.cost):''} ${a.price?'sotiladi '+som(a.price):''} ${a.type==='sotuv'?a.pay||'naqd':''}`)).join('<br>')+'<div class="row"><button id="yes">Ha, saqlash</button><button id="no" class="alt">Yo‘q</button></div></div>';
+  $('yes').onclick=()=>{list.forEach(apply);$('confirm').innerHTML='';save();say('Saqlandi.')};
+  $('no').onclick=()=>$('confirm').innerHTML='';
+}
+
+async function file(name,text,type){
+  const f=new File([text],name,{type});
+  if(navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}}
+  if(tg?.initData){try{await navigator.clipboard.writeText(text);alert('Fayl yuklab bo‘lmadi, matn nusxalandi. “Saqlangan xabarlar”ga joylab yuboring.')}catch(e){alert('Zaxira olinmadi. Saytni brauzerda ochib oling.')}return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;a.click();
+}
+$('dform').innerHTML=F.map(([k,t])=>`<label>${t}<input id="f_${k}" type="number" inputmode="numeric"></label>`).join('');
+$('dform').oninput=calc;
+$('close').onclick=()=>{
+  if($('f_sanoq').value==='')return alert('Kechki pulni sanab yozing.');
+  const r={d:today()};F.forEach(([k])=>r[k]=num($('f_'+k).value));
+  db.days=db.days.filter(x=>x.d!==r.d).concat(r);save();alert('Kun saqlandi.');
+};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button,section').forEach(x=>x.classList.remove('on'));
+  b.classList.add('on');$(b.dataset.s).classList.add('on');if(b.dataset.s==='day')prefill();
+});
+$('addb').onclick=()=>{
+  if(!$('an').value.trim()||num($('aq').value)<=0)return alert('Nomi va sonini yozing.');
+  apply({type:'kirim',name:$('an').value,qty:$('aq').value,cost:$('ac').value,price:$('ap').value,expiry:$('ae').value});
+  ['an','aq','ac','ap','ae'].forEach(i=>$(i).value='');save();alert('Stillajga qo‘yildi.');
+};
+$('find').oninput=draw;$('send').onclick=ask;$('ask').onkeydown=e=>{if(e.key==='Enter'&&!$('send').disabled)ask()};
+$('key').value=localStorage.gkey||'';$('model').value=localStorage.gmodel||'gemini-3.5-flash-lite';
+$('sk').onclick=()=>{localStorage.gkey=$('key').value.trim();localStorage.gmodel=$('model').value.trim();alert('Saqlandi.')};
+$('xls').onclick=()=>{
+  const row=r=>r.map(v=>`"${String(v??'').replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')}"`).join(';');
+  const t=[['KUNLAR'],['Sana',...F.map(f=>f[1])],...db.days.map(d=>[d.d,...F.map(f=>d[f[0]])]),[],['OMBOR'],['Nomi','Soni','Olingan','Sotish','Muddat'],...db.items.map(i=>[i.n,i.q,i.c,i.p,i.e]),[],['AMALLAR'],['Sana','Tur','Nomi','Soni','Summa','To‘lov','Toifa'],...db.ops.map(o=>[o.d,o.t,o.n,o.q,o.sum,o.pay,o.cat])];
+  file(`dokon_${today()}.csv`,'\ufeff'+t.map(row).join('\r\n'),'text/csv');
+};
+$('bk').onclick=()=>file(`zaxira_${today()}.json`,JSON.stringify(db),'application/json');
+$('rs').onchange=async e=>{
+  try{const d=JSON.parse(await e.target.files[0].text());if(!d.items||!d.ops||!d.days)throw 0;
+    if(confirm('Hozirgi ma’lumot almashtirilsinmi?')){db=d;save()}}catch(x){alert('Fayl noto‘g‘ri.')}
+};
+draw();
+if(tg?.initData){tg.ready();tg.expand();tg.disableVerticalSwipes?.();pull();document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull()});tg.onEvent('activated',pull)}
+</script></body></html>
